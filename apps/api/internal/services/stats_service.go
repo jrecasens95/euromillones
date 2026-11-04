@@ -2,6 +2,7 @@ package services
 
 import (
 	"sort"
+	"time"
 
 	"euromillones/internal/models"
 )
@@ -61,6 +62,8 @@ type StatsService struct {
 	drawService *DrawService
 }
 
+var currentRulesStart = time.Date(2016, time.September, 27, 0, 0, 0, 0, time.UTC)
+
 func NewStatsService(drawService *DrawService) *StatsService {
 	return &StatsService{drawService: drawService}
 }
@@ -70,7 +73,7 @@ func (s *StatsService) Frequencies() (FrequenciesResponse, error) {
 	if err != nil {
 		return FrequenciesResponse{}, err
 	}
-	numberCounts, starCounts := buildFrequencyMaps(draws)
+	numberCounts, starCounts := buildFrequencyMaps(currentRulesDraws(draws))
 
 	return FrequenciesResponse{
 		Numbers: frequencySlice(numberCounts, 1, 50),
@@ -84,6 +87,7 @@ func (s *StatsService) Positions() (PositionsResponse, error) {
 		return PositionsResponse{}, err
 	}
 
+	draws = currentRulesDraws(draws)
 	numberPositions := []PositionFrequency{}
 	for index, name := range []string{"n1", "n2", "n3", "n4", "n5"} {
 		counts := emptyCounts(1, 50)
@@ -128,6 +132,7 @@ func (s *StatsService) Delays() (DelaysResponse, error) {
 		return DelaysResponse{}, err
 	}
 
+	draws = currentRulesDraws(draws)
 	numberDelays := buildDelays(draws, 1, 50, false)
 	starDelays := buildDelays(draws, 1, 12, true)
 	return DelaysResponse{Numbers: numberDelays, Stars: starDelays}, nil
@@ -142,6 +147,7 @@ func (s *StatsService) Pairs(limit int) ([]PairStat, error) {
 		return nil, err
 	}
 
+	draws = currentRulesDraws(draws)
 	counts := map[[2]int]int{}
 	for _, draw := range draws {
 		numbers := draw.Numbers()
@@ -212,6 +218,16 @@ func buildFrequencyMaps(draws []models.Draw) (map[int]int, map[int]int) {
 		}
 	}
 	return numberCounts, starCounts
+}
+
+func currentRulesDraws(draws []models.Draw) []models.Draw {
+	filtered := make([]models.Draw, 0, len(draws))
+	for _, draw := range draws {
+		if !draw.DrawDate.Before(currentRulesStart) {
+			filtered = append(filtered, draw)
+		}
+	}
+	return filtered
 }
 
 func emptyCounts(min int, max int) map[int]int {

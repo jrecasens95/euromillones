@@ -14,11 +14,11 @@ type GenerateRequest struct {
 }
 
 type GeneratedCombination struct {
-	Numbers     []int  `json:"numbers"`
-	Stars       []int  `json:"stars"`
-	Strategy    string `json:"strategy"`
-	Score       int    `json:"score"`
-	Explanation string `json:"explanation"`
+	Numbers        []int  `json:"numbers"`
+	Stars          []int  `json:"stars"`
+	Strategy       string `json:"strategy"`
+	PatternBalance int    `json:"patternBalance"`
+	Explanation    string `json:"explanation"`
 }
 
 type GenerateResponse struct {
@@ -68,14 +68,14 @@ func (s *GeneratorService) Generate(request GenerateRequest) (GenerateResponse, 
 		stars := s.pickNumbers(strategy, frequencies.Stars, delays.Stars, 2, 12)
 		sort.Ints(numbers)
 		sort.Ints(stars)
-		score := scoreCombination(numbers, stars, strategy, frequencies, delays)
+		balance := patternBalance(numbers, strategy, delays)
 
 		combinations = append(combinations, GeneratedCombination{
-			Numbers:     numbers,
-			Stars:       stars,
-			Strategy:    strategy,
-			Score:       score,
-			Explanation: explanationFor(strategy),
+			Numbers:        numbers,
+			Stars:          stars,
+			Strategy:       strategy,
+			PatternBalance: balance,
+			Explanation:    explanationFor(strategy),
 		})
 	}
 
@@ -154,10 +154,10 @@ func (s *GeneratorService) weightedPick(weights map[int]int, max int) int {
 	return max
 }
 
-func scoreCombination(numbers []int, stars []int, strategy string, frequencies FrequenciesResponse, delays DelaysResponse) int {
-	score := 70
+func patternBalance(numbers []int, strategy string, delays DelaysResponse) int {
+	balance := 70
 	if strategy == "random" {
-		score = 55
+		balance = 55
 	}
 
 	odd := 0
@@ -174,24 +174,24 @@ func scoreCombination(numbers []int, stars []int, strategy string, frequencies F
 	}
 
 	if odd == 2 || odd == 3 {
-		score += 8
+		balance += 8
 	}
 	if low == 2 || low == 3 {
-		score += 8
+		balance += 8
 	}
 	if sum >= 100 && sum <= 170 {
-		score += 6
+		balance += 6
 	}
-	score -= humanPatternPenalty(numbers)
-	score += int(math.Min(10, float64(averageDelay(numbers, delays.Numbers))))
+	balance -= humanPatternPenalty(numbers)
+	balance += int(math.Min(10, float64(averageDelay(numbers, delays.Numbers))))
 
-	if score < 1 {
+	if balance < 1 {
 		return 1
 	}
-	if score > 100 {
+	if balance > 100 {
 		return 100
 	}
-	return score
+	return balance
 }
 
 func humanPatternPenalty(numbers []int) int {
@@ -253,9 +253,9 @@ func maxFrequency(values []FrequencyStat) int {
 func explanationFor(strategy string) string {
 	switch strategy {
 	case "hot":
-		return "Prioriza números y estrellas con mayor frecuencia histórica."
+		return "Prioriza números y estrellas con mayor frecuencia desde el formato vigente."
 	case "cold":
-		return "Prioriza números y estrellas con menor frecuencia histórica."
+		return "Prioriza números y estrellas con menor frecuencia desde el formato vigente."
 	case "delayed":
 		return "Prioriza valores que llevan más sorteos sin aparecer."
 	case "anti_human":

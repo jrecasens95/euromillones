@@ -100,6 +100,6 @@ export type GeneratedCombination = {
   numbers: number[];
   stars: number[];
   strategy: GenerationStrategy;
-  score: number;
+  patternBalance: number;
   explanation: string;
 };

@@ -11,17 +11,18 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      <p className="text-sm text-slate-400">Estadísticas del formato vigente desde el 27/09/2016 (12 estrellas).</p>
       <section className="grid gap-4 md:grid-cols-5">
         <StatCard label="Sorteos" value={dashboard.data?.totalDraws ?? 0} detail="histórico guardado" />
         <StatCard
           label="Número top"
           value={dashboard.data?.mostFrequentNumber?.value ?? "-"}
-          detail={`${dashboard.data?.mostFrequentNumber?.count ?? 0} apariciones`}
+          detail={`${dashboard.data?.mostFrequentNumber?.count ?? 0} apariciones desde 27/09/2016`}
         />
         <StatCard
           label="Estrella top"
           value={dashboard.data?.mostFrequentStar?.value ?? "-"}
-          detail={`${dashboard.data?.mostFrequentStar?.count ?? 0} apariciones`}
+          detail={`${dashboard.data?.mostFrequentStar?.count ?? 0} apariciones desde 27/09/2016`}
         />
         <StatCard
           label="Más retrasado"

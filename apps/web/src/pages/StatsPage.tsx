@@ -13,6 +13,7 @@ export function StatsPage() {
 
   return (
     <div className="space-y-6">
+      <p className="text-sm text-slate-400">Estadísticas del formato vigente desde el 27/09/2016 (12 estrellas).</p>
       <section className="rounded-lg border border-slate-800 bg-slate-900/80 p-4">
         <h2 className="text-lg font-semibold text-white">Mapa de números</h2>
         <div className="mt-4 grid grid-cols-5 gap-2 sm:grid-cols-10">

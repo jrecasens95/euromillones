@@ -18,9 +18,13 @@ export function CombinationCard({ combination }: { combination: GeneratedCombina
         <span className="rounded bg-slate-800 px-2 py-1 text-xs font-semibold uppercase text-cyan-200">
           {combination.strategy}
         </span>
-        <strong className="text-lg text-white">{combination.score}/100</strong>
+        <span className="text-right text-xs text-slate-400">
+          Equilibrio del patrón
+          <strong className="block text-lg text-white">{combination.patternBalance}/100</strong>
+        </span>
       </div>
       <p className="mt-3 text-sm text-slate-400">{combination.explanation}</p>
+      <p className="mt-2 text-xs text-slate-500">Todas las combinaciones válidas tienen la misma probabilidad de salir.</p>
     </article>
   );
 }
