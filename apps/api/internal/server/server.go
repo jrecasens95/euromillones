@@ -18,17 +18,9 @@ func New() (*fiber.App, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := repositories.SeedDraws(db, config.Current.DrawsDataDir); err != nil {
-		db.Close()
-		return nil, err
-	}
 
 	drawRepo := repositories.NewDrawRepository(db)
 	authRepo := repositories.NewAuthRepository(db)
-	if err := authRepo.EnsureAdmin(config.Current.AdminEmail, config.Current.AdminPassword); err != nil {
-		db.Close()
-		return nil, err
-	}
 
 	drawService := services.NewDrawService(drawRepo)
 	statsService := services.NewStatsService(drawService)
