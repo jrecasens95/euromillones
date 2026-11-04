@@ -1,18 +1,14 @@
 package repositories
 
 import (
-	"encoding/json"
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"sort"
-	"strconv"
-	"strings"
-	"sync"
-	"time"
 
 	"euromillones/internal/models"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 var ErrDrawNotFound = errors.New("sorteo no encontrado")
@@ -24,91 +20,15 @@ type PaginatedDraws struct {
 	Limit int           `json:"limit"`
 }
 
-type yearDraw struct {
-	DrawNumber int    `json:"sorteo"`
-	Date       string `json:"fecha"`
-	Numbers    []int  `json:"numeros"`
-	Stars      []int  `json:"estrellas"`
-	DrawYear   int    `json:"-"`
-}
-
-func (d *yearDraw) UnmarshalJSON(data []byte) error {
-	type rawYearDraw struct {
-		DrawNumber json.RawMessage `json:"sorteo"`
-		Date       string          `json:"fecha"`
-		Numbers    []int           `json:"numeros"`
-		Stars      []int           `json:"estrellas"`
-	}
-
-	var raw rawYearDraw
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-
-	drawNumber, drawYear, err := parseYearDrawNumber(raw.DrawNumber)
-	if err != nil {
-		return err
-	}
-
-	d.DrawNumber = drawNumber
-	d.Date = raw.Date
-	d.Numbers = raw.Numbers
-	d.Stars = raw.Stars
-	d.DrawYear = drawYear
-	return nil
-}
-
 type DrawRepository struct {
-	dataDir string
-	mu      sync.RWMutex
-	draws   []models.Draw
-	years   map[int]bool
+	db *sql.DB
 }
 
-func NewDrawRepository(dataDir string) (*DrawRepository, error) {
-	repo := &DrawRepository{dataDir: dataDir}
-	if err := repo.load(); err != nil {
-		return nil, err
-	}
-	return repo, nil
-}
-
-func (r *DrawRepository) load() error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if err := os.MkdirAll(r.dataDir, 0755); err != nil {
-		return err
-	}
-
-	files, err := filepath.Glob(filepath.Join(r.dataDir, "*.json"))
-	if err != nil {
-		return err
-	}
-
-	r.draws = []models.Draw{}
-	r.years = map[int]bool{}
-	for _, file := range files {
-		year, err := yearFromFile(file)
-		if err != nil {
-			continue
-		}
-		r.years[year] = true
-		draws, err := readYearFile(file, year)
-		if err != nil {
-			return err
-		}
-		r.draws = append(r.draws, draws...)
-	}
-
-	r.sortLocked()
-	return nil
+func NewDrawRepository(db *sql.DB) *DrawRepository {
+	return &DrawRepository{db: db}
 }
 
 func (r *DrawRepository) List(page int, limit int) (PaginatedDraws, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
 	if page < 1 {
 		page = 1
 	}
@@ -116,321 +36,156 @@ func (r *DrawRepository) List(page int, limit int) (PaginatedDraws, error) {
 		limit = 20
 	}
 
-	total := int64(len(r.draws))
-	start := (page - 1) * limit
-	if start > len(r.draws) {
-		start = len(r.draws)
+	var total int64
+	if err := r.db.QueryRow(`SELECT COUNT(*) FROM draws`).Scan(&total); err != nil {
+		return PaginatedDraws{}, err
 	}
-	end := start + limit
-	if end > len(r.draws) {
-		end = len(r.draws)
+	rows, err := r.db.Query(drawColumns+` ORDER BY draw_date DESC LIMIT $1 OFFSET $2`, limit, (page-1)*limit)
+	if err != nil {
+		return PaginatedDraws{}, err
 	}
+	defer rows.Close()
 
-	draws := append([]models.Draw{}, r.draws[start:end]...)
-	return PaginatedDraws{Draws: draws, Total: total, Page: page, Limit: limit}, nil
+	draws, err := scanDraws(rows)
+	return PaginatedDraws{Draws: draws, Total: total, Page: page, Limit: limit}, err
 }
 
 func (r *DrawRepository) All() ([]models.Draw, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	return append([]models.Draw{}, r.draws...), nil
-}
-
-func (r *DrawRepository) Find(id uint) (models.Draw, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	for _, draw := range r.draws {
-		if draw.ID == id {
-			return draw, nil
-		}
-	}
-	return models.Draw{}, ErrDrawNotFound
-}
-
-func (r *DrawRepository) Create(draw models.Draw) (models.Draw, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if err := r.ensureDateAvailableLocked(draw.DrawDate, 0); err != nil {
-		return models.Draw{}, err
-	}
-
-	draw.DrawNumber = r.nextDrawNumberLocked(draw.DrawDate.Year())
-	draw.ID = idFor(draw.DrawDate.Year(), draw.DrawNumber)
-	now := time.Now()
-	draw.CreatedAt = now
-	draw.UpdatedAt = now
-
-	r.draws = append(r.draws, draw)
-	r.sortLocked()
-	return draw, r.persistLocked()
-}
-
-func (r *DrawRepository) Update(id uint, draw models.Draw) (models.Draw, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	index := r.findIndexLocked(id)
-	if index == -1 {
-		return models.Draw{}, ErrDrawNotFound
-	}
-	if err := r.ensureDateAvailableLocked(draw.DrawDate, id); err != nil {
-		return models.Draw{}, err
-	}
-
-	current := r.draws[index]
-	oldYear := current.DrawDate.Year()
-	newYear := draw.DrawDate.Year()
-	if oldYear != newYear {
-		current.DrawNumber = r.nextDrawNumberLocked(newYear)
-		current.ID = idFor(newYear, current.DrawNumber)
-	}
-
-	current.DrawDate = draw.DrawDate
-	current.N1 = draw.N1
-	current.N2 = draw.N2
-	current.N3 = draw.N3
-	current.N4 = draw.N4
-	current.N5 = draw.N5
-	current.Star1 = draw.Star1
-	current.Star2 = draw.Star2
-	current.UpdatedAt = time.Now()
-
-	r.draws[index] = current
-	r.sortLocked()
-	return current, r.persistLocked()
-}
-
-func (r *DrawRepository) Delete(id uint) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	index := r.findIndexLocked(id)
-	if index == -1 {
-		return ErrDrawNotFound
-	}
-	r.draws = append(r.draws[:index], r.draws[index+1:]...)
-	return r.persistLocked()
-}
-
-func readYearFile(file string, year int) ([]models.Draw, error) {
-	content, err := os.ReadFile(file)
+	rows, err := r.db.Query(drawColumns + ` ORDER BY draw_date DESC`)
 	if err != nil {
 		return nil, err
 	}
-	if len(strings.TrimSpace(string(content))) == 0 {
-		return []models.Draw{}, nil
-	}
-
-	rawDraws := []yearDraw{}
-	if err := json.Unmarshal(content, &rawDraws); err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
-	}
-
-	draws := make([]models.Draw, 0, len(rawDraws))
-	for index, raw := range rawDraws {
-		drawDate, err := parseYearDrawDate(raw.Date, year)
-		if err != nil {
-			return nil, fmt.Errorf("%s sorteo %d: %w", file, raw.DrawNumber, err)
-		}
-		drawYear := drawDate.Year()
-		if raw.DrawYear != 0 {
-			drawYear = raw.DrawYear
-		} else if index == 0 && !dateHasExplicitYear(raw.Date) && drawDate.Month() == time.December {
-			drawYear = year - 1
-		}
-		if drawYear != drawDate.Year() {
-			drawDate = time.Date(drawYear, drawDate.Month(), drawDate.Day(), 0, 0, 0, 0, time.UTC)
-		}
-		if len(raw.Numbers) != 5 || len(raw.Stars) != 2 {
-			return nil, fmt.Errorf("%s sorteo %d: estructura de numeros/estrellas invalida", file, raw.DrawNumber)
-		}
-
-		numbers := append([]int{}, raw.Numbers...)
-		stars := append([]int{}, raw.Stars...)
-		sort.Ints(numbers)
-		sort.Ints(stars)
-
-		draws = append(draws, models.Draw{
-			ID:         idFor(drawYear, raw.DrawNumber),
-			DrawNumber: raw.DrawNumber,
-			DrawDate:   drawDate,
-			N1:         numbers[0],
-			N2:         numbers[1],
-			N3:         numbers[2],
-			N4:         numbers[3],
-			N5:         numbers[4],
-			Star1:      stars[0],
-			Star2:      stars[1],
-		})
-	}
-
-	return draws, nil
+	defer rows.Close()
+	return scanDraws(rows)
 }
 
-func (r *DrawRepository) persistLocked() error {
-	grouped := map[int][]yearDraw{}
-	for _, draw := range r.draws {
-		year := draw.DrawDate.Year()
-		r.years[year] = true
-		grouped[year] = append(grouped[year], yearDraw{
-			DrawNumber: draw.DrawNumber,
-			Date:       draw.DrawDate.Format("02-01-2006"),
-			Numbers:    draw.Numbers(),
-			Stars:      draw.Stars(),
-		})
+func (r *DrawRepository) Find(id uint) (models.Draw, error) {
+	draw, err := scanDraw(r.db.QueryRow(drawColumns+` WHERE id = $1`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return models.Draw{}, ErrDrawNotFound
 	}
-
-	for year := range r.years {
-		draws := grouped[year]
-		sort.Slice(draws, func(i, j int) bool {
-			return draws[i].DrawNumber < draws[j].DrawNumber
-		})
-		content, err := json.MarshalIndent(draws, "", "  ")
-		if err != nil {
-			return err
-		}
-
-		path := filepath.Join(r.dataDir, fmt.Sprintf("%d.json", year))
-		tempPath := path + ".tmp"
-		if err := os.WriteFile(tempPath, content, 0644); err != nil {
-			return err
-		}
-		if err := os.Rename(tempPath, path); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return draw, err
 }
 
-func (r *DrawRepository) ensureDateAvailableLocked(drawDate time.Time, excludeID uint) error {
-	for _, draw := range r.draws {
-		if draw.ID != excludeID && sameDate(draw.DrawDate, drawDate) {
-			return errors.New("ya existe un sorteo con esa fecha")
-		}
-	}
-	return nil
-}
-
-func (r *DrawRepository) findIndexLocked(id uint) int {
-	for index, draw := range r.draws {
-		if draw.ID == id {
-			return index
-		}
-	}
-	return -1
-}
-
-func (r *DrawRepository) nextDrawNumberLocked(year int) int {
-	maxDrawNumber := 0
-	for _, draw := range r.draws {
-		if draw.DrawDate.Year() == year && draw.DrawNumber > maxDrawNumber {
-			maxDrawNumber = draw.DrawNumber
-		}
-	}
-	return maxDrawNumber + 1
-}
-
-func (r *DrawRepository) sortLocked() {
-	sort.Slice(r.draws, func(i, j int) bool {
-		return r.draws[i].DrawDate.After(r.draws[j].DrawDate)
-	})
-}
-
-func yearFromFile(file string) (int, error) {
-	name := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
-	return strconv.Atoi(name)
-}
-
-func parseYearDrawNumber(raw json.RawMessage) (int, int, error) {
-	var number int
-	if err := json.Unmarshal(raw, &number); err == nil {
-		return number, 0, nil
-	}
-
-	var value string
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return 0, 0, fmt.Errorf("sorteo invalido %s", string(raw))
-	}
-
-	value = strings.TrimSpace(value)
-	parts := strings.Split(value, "/")
-	if len(parts) == 2 {
-		drawYear, err := strconv.Atoi(parts[0])
-		if err != nil {
-			return 0, 0, fmt.Errorf("sorteo invalido %q", value)
-		}
-		drawNumber, err := strconv.Atoi(parts[1])
-		if err != nil {
-			return 0, 0, fmt.Errorf("sorteo invalido %q", value)
-		}
-		return drawNumber, drawYear, nil
-	}
-
-	drawNumber, err := strconv.Atoi(value)
+func (r *DrawRepository) Create(draw models.Draw) (models.Draw, error) {
+	tx, err := r.db.BeginTx(context.Background(), nil)
 	if err != nil {
-		return 0, 0, fmt.Errorf("sorteo invalido %q", value)
+		return models.Draw{}, err
 	}
-	return drawNumber, 0, nil
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`LOCK TABLE draws IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return models.Draw{}, err
+	}
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(draw_number), 0) + 1 FROM draws WHERE draw_year = $1`, draw.DrawDate.Year()).Scan(&draw.DrawNumber); err != nil {
+		return models.Draw{}, err
+	}
+
+	draw, err = scanDraw(tx.QueryRow(`
+		INSERT INTO draws (draw_number, draw_year, draw_date, n1, n2, n3, n4, n5, star1, star2)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		RETURNING id, draw_number, draw_date, n1, n2, n3, n4, n5, star1, star2, created_at, updated_at`,
+		draw.DrawNumber, draw.DrawDate.Year(), draw.DrawDate, draw.N1, draw.N2, draw.N3, draw.N4, draw.N5, draw.Star1, draw.Star2,
+	))
+	if err != nil {
+		return models.Draw{}, drawError(err)
+	}
+	if err := tx.Commit(); err != nil {
+		return models.Draw{}, err
+	}
+	return draw, nil
 }
 
-func parseYearDrawDate(value string, fallbackYear int) (time.Time, error) {
-	value = normalizeSpanishMonthDate(value)
+func (r *DrawRepository) Update(id uint, draw models.Draw) (models.Draw, error) {
+	tx, err := r.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return models.Draw{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`LOCK TABLE draws IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return models.Draw{}, err
+	}
 
-	for _, layout := range []string{"02-01-2006", "2-1-2006", "02-01-06"} {
-		parsed, err := time.Parse(layout, value)
-		if err == nil {
-			return parsed, nil
+	var currentYear, drawNumber int
+	err = tx.QueryRow(`SELECT draw_year, draw_number FROM draws WHERE id = $1 FOR UPDATE`, id).Scan(&currentYear, &drawNumber)
+	if errors.Is(err, sql.ErrNoRows) {
+		return models.Draw{}, ErrDrawNotFound
+	}
+	if err != nil {
+		return models.Draw{}, err
+	}
+	if currentYear != draw.DrawDate.Year() {
+		if err := tx.QueryRow(`SELECT COALESCE(MAX(draw_number), 0) + 1 FROM draws WHERE draw_year = $1`, draw.DrawDate.Year()).Scan(&drawNumber); err != nil {
+			return models.Draw{}, err
 		}
 	}
 
-	for _, layout := range []string{"02-01", "2-1"} {
-		parsed, err := time.Parse(layout, value)
-		if err == nil {
-			return time.Date(fallbackYear, parsed.Month(), parsed.Day(), 0, 0, 0, 0, time.UTC), nil
+	updated, err := scanDraw(tx.QueryRow(`
+		UPDATE draws SET draw_number = $2, draw_date = $3, draw_year = $4, n1 = $5, n2 = $6, n3 = $7, n4 = $8, n5 = $9,
+			star1 = $10, star2 = $11, updated_at = NOW()
+		WHERE id = $1
+		RETURNING id, draw_number, draw_date, n1, n2, n3, n4, n5, star1, star2, created_at, updated_at`,
+		id, drawNumber, draw.DrawDate, draw.DrawDate.Year(), draw.N1, draw.N2, draw.N3, draw.N4, draw.N5, draw.Star1, draw.Star2,
+	))
+	if err != nil {
+		return models.Draw{}, drawError(err)
+	}
+	if err := tx.Commit(); err != nil {
+		return models.Draw{}, err
+	}
+	return updated, nil
+}
+
+func (r *DrawRepository) Delete(id uint) error {
+	result, err := r.db.Exec(`DELETE FROM draws WHERE id = $1`, id)
+	if err != nil {
+		return err
+	}
+	deleted, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if deleted == 0 {
+		return ErrDrawNotFound
+	}
+	return nil
+}
+
+const drawColumns = `SELECT id, draw_number, draw_date, n1, n2, n3, n4, n5, star1, star2, created_at, updated_at FROM draws`
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanDraw(row rowScanner) (models.Draw, error) {
+	var draw models.Draw
+	err := row.Scan(
+		&draw.ID, &draw.DrawNumber, &draw.DrawDate,
+		&draw.N1, &draw.N2, &draw.N3, &draw.N4, &draw.N5,
+		&draw.Star1, &draw.Star2, &draw.CreatedAt, &draw.UpdatedAt,
+	)
+	return draw, err
+}
+
+func scanDraws(rows *sql.Rows) ([]models.Draw, error) {
+	draws := []models.Draw{}
+	for rows.Next() {
+		draw, err := scanDraw(rows)
+		if err != nil {
+			return nil, err
 		}
+		draws = append(draws, draw)
 	}
-
-	return time.Time{}, fmt.Errorf("fecha invalida %q", value)
+	return draws, rows.Err()
 }
 
-func dateHasExplicitYear(value string) bool {
-	parts := strings.Split(strings.TrimSpace(value), "-")
-	return len(parts) == 3
-}
-
-func normalizeSpanishMonthDate(value string) string {
-	value = strings.TrimSpace(strings.ToLower(value))
-	parts := strings.Split(value, "-")
-	months := map[string]string{
-		"ene": "01",
-		"feb": "02",
-		"mar": "03",
-		"abr": "04",
-		"may": "05",
-		"jun": "06",
-		"jul": "07",
-		"ago": "08",
-		"sep": "09",
-		"oct": "10",
-		"nov": "11",
-		"dic": "12",
+func drawError(err error) error {
+	if err == nil {
+		return nil
 	}
-	for index, part := range parts {
-		if month, ok := months[part]; ok {
-			parts[index] = month
-		}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return errors.New("ya existe un sorteo con esa fecha o número")
 	}
-	return strings.Join(parts, "-")
-}
-
-func idFor(year int, drawNumber int) uint {
-	return uint(year*10000 + drawNumber)
-}
-
-func sameDate(a time.Time, b time.Time) bool {
-	return a.Format("2006-01-02") == b.Format("2006-01-02")
+	return fmt.Errorf("guardar sorteo: %w", err)
 }

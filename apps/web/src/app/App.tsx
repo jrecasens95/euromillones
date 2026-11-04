@@ -7,7 +7,8 @@ export function App() {
     { href: "/draws", label: "Sorteos" },
     { href: "/stats", label: "Estadísticas" },
     { href: "/generator", label: "Generador" },
-    { href: "/settings", label: "Configuración" }
+    { href: "/settings", label: "Configuración" },
+    { href: "/admin", label: "Administración" }
   ];
 
   return (

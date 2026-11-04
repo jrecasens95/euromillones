@@ -9,13 +9,16 @@ import type {
   HotColdResponse,
   PaginatedDraws,
   PairStat,
-  PositionsResponse
+  PositionsResponse,
+  SyncResult,
+  User
 } from "../types";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:4000";
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`${API_URL}${path}`, {
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
       ...options?.headers
@@ -39,11 +42,16 @@ export const api = {
   dashboard: () => request<DashboardStats>("/api/stats/dashboard"),
   draws: (page = 1, limit = 10) => request<PaginatedDraws>(`/api/draws?page=${page}&limit=${limit}`),
   draw: (id: number) => request<Draw>(`/api/draws/${id}`),
+  me: () => request<User>("/api/auth/me"),
+  login: (email: string, password: string) =>
+    request<User>("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
+  logout: () => request<void>("/api/admin/logout", { method: "POST" }),
   createDraw: (payload: DrawPayload) =>
-    request<Draw>("/api/draws", { method: "POST", body: JSON.stringify(payload) }),
+    request<Draw>("/api/admin/draws", { method: "POST", body: JSON.stringify(payload) }),
   updateDraw: (id: number, payload: DrawPayload) =>
-    request<Draw>(`/api/draws/${id}`, { method: "PUT", body: JSON.stringify(payload) }),
-  deleteDraw: (id: number) => request<void>(`/api/draws/${id}`, { method: "DELETE" }),
+    request<Draw>(`/api/admin/draws/${id}`, { method: "PUT", body: JSON.stringify(payload) }),
+  deleteDraw: (id: number) => request<void>(`/api/admin/draws/${id}`, { method: "DELETE" }),
+  syncDraws: () => request<SyncResult>("/api/admin/draws/sync", { method: "POST" }),
   frequencies: () => request<FrequenciesResponse>("/api/stats/frequencies"),
   positions: () => request<PositionsResponse>("/api/stats/positions"),
   hotCold: () => request<HotColdResponse>("/api/stats/hot-cold"),

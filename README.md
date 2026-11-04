@@ -7,12 +7,12 @@ Aplicación web para consultar, mantener y analizar históricos de sorteos de Eu
 ## Características
 
 - Dashboard con resumen del histórico, último sorteo, números frecuentes y números retrasados.
-- CRUD de sorteos sobre ficheros JSON anuales.
+- Consulta pública y CRUD administrativo autenticado de sorteos.
 - Estadísticas de frecuencias, posiciones, retrasos y pares frecuentes.
 - Generador de combinaciones con estrategias configurables.
 - Frontend SPA con React, Vite, React Query, React Router, Tailwind CSS y Radix UI.
 - Backend REST con Go y Fiber.
-- Persistencia simple basada en archivos JSON, sin base de datos externa.
+- Persistencia en PostgreSQL con importación idempotente del histórico JSON.
 
 ## Stack
 
@@ -21,7 +21,7 @@ Aplicación web para consultar, mantener y analizar históricos de sorteos de Eu
 | Frontend | React 18, Vite, TypeScript, Tailwind CSS, Radix UI |
 | Estado remoto | TanStack React Query |
 | Backend | Go, Fiber |
-| Persistencia | JSON por año |
+| Persistencia | PostgreSQL |
 | Monorepo | npm workspaces/scripts por aplicación |
 
 ## Estructura
@@ -45,41 +45,62 @@ Aplicación web para consultar, mantener y analizar históricos de sorteos de Eu
 - Go 1.23 o superior.
 - Node.js 18 o superior.
 - npm.
+- PostgreSQL 15 o superior, instalado localmente o como servicio externo.
 
 ## Puesta En Marcha
 
-Instala las dependencias del frontend:
+API y frontend se ejecutan de forma independiente desde el `Makefile` de la raíz. En una terminal prepara y arranca la API:
 
 ```bash
-cd apps/web
-npm install
+make backend-env
+make backend-deps
+make backend-migrate
+make backend-dev
 ```
 
-Desde la raíz del repositorio puedes ejecutar cada parte con los scripts principales.
+Antes de migrar, configura en `apps/api/.env` una instancia PostgreSQL ya disponible, las credenciales administrativas y `LOTERIAS_API_KEY`.
 
-API:
+En otra terminal prepara y arranca el frontend:
 
 ```bash
-npm run dev:api
+make frontend-env
+make frontend-deps
+make frontend-dev
 ```
 
-Frontend:
+Puedes consultar todos los comandos desde la raíz:
 
 ```bash
-npm run dev:web
+make help
 ```
 
 Por defecto, la API escucha en `http://localhost:4000` y el frontend de Vite en `http://localhost:5173`.
 
-## Scripts
+## Comandos De Desarrollo
+
+### Backend
 
 | Comando | Descripción |
 | --- | --- |
-| `npm run dev:web` | Arranca el frontend en modo desarrollo. |
-| `npm run build:web` | Compila el frontend para producción. |
-| `npm run dev:api` | Arranca la API con `go run`. |
-| `npm run build:api` | Compila los paquetes Go. |
-| `npm run deps:api` | Ejecuta `go mod tidy` en la API. |
+| `make backend-env` | Crea `apps/api/.env` desde el ejemplo. |
+| `make backend-deps` | Descarga las dependencias Go. |
+| `make backend-dev` | Arranca únicamente la API. |
+| `make backend-migrate` | Migra el esquema, importa el histórico y asegura el administrador. |
+| `make backend-lint` / `make backend-format` | Comprueba o aplica formato y ejecuta `go vet`. |
+| `make backend-test` / `make backend-build` | Ejecuta tests o compila la API. |
+| `make backend-check` | Ejecuta todas las comprobaciones del backend. |
+
+### Frontend
+
+| Comando | Descripción |
+| --- | --- |
+| `make frontend-env` | Crea `apps/web/.env` desde el ejemplo. |
+| `make frontend-deps` | Instala las dependencias npm. |
+| `make frontend-dev` | Arranca únicamente Vite. |
+| `make frontend-lint` / `make frontend-build` | Comprueba TypeScript o compila el frontend. |
+| `make frontend-check` | Ejecuta todas las comprobaciones del frontend. |
+
+Los agregados `make deps`, `make lint`, `make build` y `make check` operan sobre ambos proyectos sin arrancarlos juntos.
 
 ## Variables De Entorno
 
@@ -88,15 +109,20 @@ Por defecto, la API escucha en `http://localhost:4000` y el frontend de Vite en 
 | Variable | Valor por defecto | Descripción |
 | --- | --- | --- |
 | `PORT` | `4000` | Puerto del servidor HTTP. |
+| `DATABASE_URL` | — | Conexión PostgreSQL. Obligatoria. |
 | `DRAWS_DATA_DIR` | `data` | Directorio con los archivos JSON de sorteos. |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Orígenes permitidos para llamadas desde navegador, separados por comas. También se aceptan `FRONTEND_URL`, `PUBLIC_FRONTEND_URL` o `VERCEL_URL` como alias. |
-| `JWT_SECRET` | vacío | Reservada para configuración de autenticación. |
+| `ADMIN_EMAIL` | — | Correo del administrador inicial. |
+| `ADMIN_PASSWORD` | — | Contraseña inicial, con un mínimo de 12 caracteres. |
+| `COOKIE_SECURE` | `true` | Usa cookies HTTPS y `SameSite=None`; debe ser `false` solo en desarrollo HTTP local. |
+| `LOTERIAS_API_KEY` | — | Clave privada para consultar Loterías API desde el backend. |
+| `LOTERIAS_API_URL` | `https://api.loteriasapi.com/api/v1` | URL base del proveedor de resultados. |
 
 Ejemplo:
 
 ```bash
 cd apps/api
-CORS_ALLOWED_ORIGINS=https://euromillones-pied.vercel.app DRAWS_DATA_DIR=/absolute/path/data PORT=4000 go run ./cmd/server
+DATABASE_URL=postgres://... ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD='...' CORS_ALLOWED_ORIGINS=https://euromillones-pied.vercel.app PORT=4000 go run ./cmd/server
 ```
 
 En Railway, define `CORS_ALLOWED_ORIGINS=https://euromillones-pied.vercel.app` en el servicio de la API y redepliega. Si usas solo el dominio sin protocolo, por ejemplo `euromillones-pied.vercel.app`, la API lo normaliza a `https://euromillones-pied.vercel.app`.
@@ -114,9 +140,19 @@ cd apps/web
 VITE_API_URL=http://localhost:4000 npm run dev
 ```
 
-## Datos
+## Datos Y Administración
 
-Los sorteos se cargan desde archivos JSON anuales en `apps/api/data`. Cada archivo se nombra con el año correspondiente, por ejemplo `2024.json`.
+PostgreSQL es la fuente de verdad. Al arrancar, la API crea las tablas necesarias, crea el administrador inicial si no existe e importa los sorteos ausentes desde `apps/api/data`. Esta importación es idempotente y conserva los cambios hechos desde el backoffice.
+
+El backoffice está disponible en `/admin`. La contraseña solo se valida en el backend y la sesión se guarda en una cookie `HttpOnly`; nunca debe exponerse en variables `VITE_*`.
+
+El botón **Sincronizar sorteos** consulta desde el último sorteo almacenado hasta la fecha actual, pagina los resultados y añade únicamente los ausentes. La clave de Loterías API permanece en el backend y esta operación usa las mismas protecciones administrativas que crear, editar y borrar.
+
+La profundidad histórica disponible depende del plan contratado en Loterías API. Si el último sorteo local queda fuera de ese periodo, el proveedor rechazará el rango y el backoffice mostrará el error sin modificar la base de datos.
+
+En producción, sirve frontend y API bajo el mismo sitio (por ejemplo, `app.example.com` y `api.example.com`) para que los navegadores no bloqueen la cookie administrativa como cookie de terceros.
+
+Los archivos JSON anuales siguen siendo la fuente del histórico inicial. Cada archivo se nombra con el año correspondiente, por ejemplo `2024.json`.
 
 Formato base:
 
@@ -159,9 +195,13 @@ Todas las rutas cuelgan de `/api`.
 | --- | --- | --- |
 | `GET` | `/draws` | Lista sorteos paginados. |
 | `GET` | `/draws/:id` | Obtiene un sorteo por ID. |
-| `POST` | `/draws` | Crea un sorteo. |
-| `PUT` | `/draws/:id` | Actualiza un sorteo. |
-| `DELETE` | `/draws/:id` | Elimina un sorteo. |
+| `POST` | `/auth/login` | Inicia una sesión administrativa. |
+| `GET` | `/auth/me` | Devuelve el usuario autenticado. |
+| `POST` | `/admin/draws` | Crea un sorteo (solo administrador). |
+| `PUT` | `/admin/draws/:id` | Actualiza un sorteo (solo administrador). |
+| `DELETE` | `/admin/draws/:id` | Elimina un sorteo (solo administrador). |
+| `POST` | `/admin/draws/sync` | Sincroniza sorteos ausentes desde Loterías API (solo administrador). |
+| `POST` | `/admin/logout` | Cierra la sesión administrativa. |
 | `GET` | `/stats/dashboard` | Resumen general del histórico. |
 | `GET` | `/stats/frequencies` | Frecuencias de números y estrellas. |
 | `GET` | `/stats/positions` | Frecuencia por posición. |
@@ -180,16 +220,16 @@ La participación en juegos de azar debe realizarse siempre de forma responsable
 
 ## Desarrollo
 
-Ejecuta los tests de la API desde `apps/api`:
+Ejecuta todas las comprobaciones de la API desde la raíz:
 
 ```bash
-go test ./...
+make backend-check
 ```
 
-Compila el frontend:
+Y las del frontend:
 
 ```bash
-npm run build:web
+make frontend-check
 ```
 
 ## Licencia

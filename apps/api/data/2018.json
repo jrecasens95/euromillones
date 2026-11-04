@@ -102,16 +102,7 @@
     "numeros": [18, 17, 28, 47, 10],
     "estrellas": [3, 7],
     "elMillon": ["XPN91473", "XQL32571", "XRK21878", "XRN62460", "XVL68687"],
-    "lluviaMillones": [
-      "EBBK43966",
-      "EBCC58926",
-      "EBCF59168",
-      "EBFB97797",
-      "EBFN38701",
-      "EBFR43398",
-      "EBFX08749",
-      "EBFX08749"
-    ]
+    "lluviaMillones": ["EBBK43966", "EBCC58926", "EBCF59168", "EBFB97797", "EBFN38701", "EBFR43398", "EBFX08749", "EBFX08749"]
   },
   {
     "sorteo": 17,

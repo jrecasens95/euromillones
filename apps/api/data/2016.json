@@ -1,5 +1,11 @@
 [
   {
+    "sorteo": 1,
+    "fecha": "1-ene",
+    "numeros": [44, 37, 38, 39, 4],
+    "estrellas": [4, 7]
+  },
+  {
     "sorteo": 2,
     "fecha": "5-ene",
     "numeros": [36, 10, 6, 39, 31],

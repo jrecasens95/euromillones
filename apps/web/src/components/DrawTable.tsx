@@ -5,8 +5,8 @@ import { StarBall } from "./StarBall";
 
 type DrawTableProps = {
   draws: Draw[];
-  onEdit: (draw: Draw) => void;
-  onDelete: (draw: Draw) => void;
+  onEdit?: (draw: Draw) => void;
+  onDelete?: (draw: Draw) => void;
 };
 
 export function DrawTable({ draws, onEdit, onDelete }: DrawTableProps) {
@@ -18,7 +18,7 @@ export function DrawTable({ draws, onEdit, onDelete }: DrawTableProps) {
             <th className="px-4 py-3">Fecha</th>
             <th className="px-4 py-3">Números</th>
             <th className="px-4 py-3">Estrellas</th>
-            <th className="px-4 py-3 text-right">Acciones</th>
+            {onEdit && onDelete ? <th className="px-4 py-3 text-right">Acciones</th> : null}
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-800">
@@ -39,16 +39,18 @@ export function DrawTable({ draws, onEdit, onDelete }: DrawTableProps) {
                   ))}
                 </div>
               </td>
-              <td className="px-4 py-3">
-                <div className="flex justify-end gap-2">
-                  <button className="btn-secondary" type="button" onClick={() => onEdit(draw)}>
-                    Editar
-                  </button>
-                  <button className="btn-danger" type="button" onClick={() => onDelete(draw)}>
-                    Eliminar
-                  </button>
-                </div>
-              </td>
+              {onEdit && onDelete ? (
+                <td className="px-4 py-3">
+                  <div className="flex justify-end gap-2">
+                    <button className="btn-secondary" type="button" onClick={() => onEdit(draw)}>
+                      Editar
+                    </button>
+                    <button className="btn-danger" type="button" onClick={() => onDelete(draw)}>
+                      Eliminar
+                    </button>
+                  </div>
+                </td>
+              ) : null}
             </tr>
           ))}
         </tbody>

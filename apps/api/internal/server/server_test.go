@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"euromillones/internal/platform/config"
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/cors"
 )
 
 func TestCORSAllowsConfiguredOrigin(t *testing.T) {
@@ -13,10 +15,9 @@ func TestCORSAllowsConfiguredOrigin(t *testing.T) {
 	t.Setenv("DRAWS_DATA_DIR", t.TempDir())
 	config.Load()
 
-	app, err := New()
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
+	app := fiber.New()
+	app.Use(cors.New(corsConfig()))
+	app.Get("/api/stats/hot-cold", func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusOK) })
 
 	req := httptest.NewRequest(http.MethodOptions, "/api/stats/hot-cold", nil)
 	req.Header.Set("Origin", "https://euromillones-pied.vercel.app")
@@ -38,10 +39,9 @@ func TestCORSAllowsFrontendURLWithoutScheme(t *testing.T) {
 	t.Setenv("DRAWS_DATA_DIR", t.TempDir())
 	config.Load()
 
-	app, err := New()
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
+	app := fiber.New()
+	app.Use(cors.New(corsConfig()))
+	app.Get("/api/stats/frequencies", func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusOK) })
 
 	req := httptest.NewRequest(http.MethodOptions, "/api/stats/frequencies", nil)
 	req.Header.Set("Origin", "https://euromillones-pied.vercel.app")

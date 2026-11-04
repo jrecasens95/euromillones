@@ -12,6 +12,19 @@ export type Draw = {
   updatedAt: string;
 };
 
+export type User = {
+  id: number;
+  email: string;
+  role: "admin" | "user";
+  createdAt: string;
+};
+
+export type SyncResult = {
+  added: number;
+  from: string;
+  to: string;
+};
+
 export type DrawPayload = {
   drawDate: string;
   n1: number;
